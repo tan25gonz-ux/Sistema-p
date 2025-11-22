@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Login - Sistema de Préstamos</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>Login</h1>
+<form id="loginForm">
+    <input type="email" id="email" placeholder="Email" required><br>
+    <input type="password" id="password" placeholder="Contraseña" required><br>
+    <button type="submit">Entrar</button>
+</form>
+
+<script type="module">
+import { auth } from './firebase-config.js';
+import { signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-auth.js";
+
+document.getElementById('loginForm').addEventListener('submit', async (e)=>{
+    e.preventDefault();
+    const email = document.getElementById('email').value;
+    const password = document.getElementById('password').value;
+    try {
+        await signInWithEmailAndPassword(auth, email, password);
+        if(email === "jgonzalezleon27@gmail.com"){
+            window.location.href = "admin.html";
+        } else {
+            window.location.href = "usuario.html";
+        }
+    } catch(err) {
+        alert("Error: " + err.message);
+    }
+});
+</script>
+</body>
+</html>

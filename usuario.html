@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Usuario - Sistema de Préstamos</title>
+<link rel="stylesheet" href="style.css">
+<style>
+body { font-family: 'Arial', sans-serif; background: #f0f2f5; margin: 0; padding: 20px; }
+h1 { text-align: center; color: #1e3d59; margin-bottom: 20px; }
+button { padding: 10px 20px; background: #1e3d59; color: #fff; border: none; border-radius: 5px; cursor: pointer; margin-bottom: 20px; }
+button:hover { background: #16334a; }
+form { background: #fff; padding: 20px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); margin-bottom: 30px; max-width: 500px; margin-left: auto; margin-right: auto; }
+input, select { width: 100%; padding: 10px; margin: 8px 0; border-radius: 5px; border: 1px solid #ccc; }
+.cards { display: flex; flex-wrap: wrap; gap: 20px; justify-content: center; margin-bottom: 30px; }
+.card { background: #fff; padding: 20px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); width: 250px; }
+.card h3 { margin-bottom: 10px; color: #1e3d59; }
+.card p { margin: 5px 0; }
+</style>
+</head>
+<body style="display:none">
+
+<h1>Usuario - Préstamos</h1>
+<button id="logoutBtn">Cerrar sesión</button>
+
+<form id="prestamoForm">
+    <h2>Crear Préstamo</h2>
+    <input type="text" id="nombreCliente" placeholder="Nombre Cliente" required>
+    <input type="text" id="cedulaCliente" placeholder="Cédula" required>
+    <input type="number" id="montoPrincipal" placeholder="Monto" required>
+    <input type="number" id="tasaInteres" placeholder="Tasa %" required>
+    <input type="number" id="plazoDias" placeholder="Plazo en días" required>
+    <button type="submit">Crear Préstamo</button>
+</form>
+
+<form id="abonoForm">
+    <h2>Registrar Abono</h2>
+    <input type="text" id="buscarCedula" placeholder="Buscar por cédula">
+    <select id="prestamoSelect" required>
+        <option value="">--Seleccione un préstamo--</option>
+    </select>
+    <input type="number" id="montoAbonado" placeholder="Monto abonado" required>
+    <button type="submit">Registrar Abono</button>
+</form>
+
+<form id="agregarForm">
+    <h2>Agregar Dinero a Cliente Existente</h2>
+    <input type="text" id="cedulaExistente" placeholder="Cédula del cliente" required>
+    <input type="number" id="montoAgregar" placeholder="Monto a agregar" required>
+    <input type="number" id="tasaAgregar" placeholder="Tasa %" required>
+    <button type="submit">Agregar Dinero</button>
+</form>
+
+<h2>Préstamos Activos</h2>
+<div class="cards" id="tarjetasPrestamos"></div>
+
+<script type="module">
+import { auth, db } from './firebase-config.js';
+import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-auth.js";
+import { collection, addDoc, getDocs, doc, getDoc, updateDoc, query, where } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-firestore.js";
+
+let currentUser = null;
+let prestamosActivos = [];
+
+onAuthStateChanged(auth, async (user) => {
+    if (!user) return window.location.href = "index.html";
+    currentUser = user;
+    document.body.style.display = "block";
+    await cargarPrestamos();
+});
+
+document.getElementById('logoutBtn').addEventListener('click', () => signOut(auth).then(() => window.location.href="index.html"));
+
+// Crear Préstamo
+document.getElementById('prestamoForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const nombre = document.getElementById('nombreCliente').value;
+    const cedula = document.getElementById('cedulaCliente').value;
+    const montoPrincipal = parseFloat(document.getElementById('montoPrincipal').value);
+    const tasa = parseFloat(document.getElementById('tasaInteres').value);
+    const plazo = parseInt(document.getElementById('plazoDias').value);
+    const saldo = montoPrincipal*(1 + tasa/100);
+
+    const qCliente = query(collection(db,'clientes'), where('cedula','==',cedula));
+    const clienteSnap = await getDocs(qCliente);
+    let clienteId;
+    if(clienteSnap.empty){
+        const cRef = await addDoc(collection(db,'clientes'), { nombre, cedula, fechaRegistro: new Date() });
+        clienteId = cRef.id;
+    } else { clienteId = clienteSnap.docs[0].id; }
+
+    await addDoc(collection(db,'prestamos'), { clienteId, montoPrincipal, tasaInteres: tasa, plazoDias: plazo, saldoActual: saldo, estado:'activo', fechaInicio: new Date() });
+    e.target.reset();
+    cargarPrestamos();
+});
+
+// Registrar Abono
+document.getElementById('abonoForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const prestamoId = document.getElementById('prestamoSelect').value;
+    const monto = parseFloat(document.getElementById('montoAbonado').value);
+    if (!prestamoId) return alert("Seleccione un préstamo válido.");
+    const pRef = doc(db,'prestamos',prestamoId);
+    const pSnap = await getDoc(pRef);
+    if(!pSnap.exists()) return alert("Préstamo no encontrado");
+
+    let saldo = pSnap.data().saldoActual - monto;
+    if(saldo < 0) saldo = 0;
+    await updateDoc(pRef,{ saldoActual: saldo, estado: saldo === 0 ? 'saldado' : 'activo' });
+    await addDoc(collection(db,'abonos'), { prestamoId, montoAbonado: monto, fechaAbono: new Date(), recaudadorId: currentUser.uid });
+    e.target.reset();
+    cargarPrestamos();
+});
+
+// Agregar Dinero
+document.getElementById('agregarForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const cedula = document.getElementById('cedulaExistente').value;
+    const monto = parseFloat(document.getElementById('montoAgregar').value);
+    const tasa = parseFloat(document.getElementById('tasaAgregar').value);
+
+    const qCliente = query(collection(db,'clientes'), where('cedula','==',cedula));
+    const clienteSnap = await getDocs(qCliente);
+    if(clienteSnap.empty) return alert("Cliente no encontrado");
+    const clienteId = clienteSnap.docs[0].id;
+
+    const qPrest = query(collection(db,'prestamos'), where('clienteId','==',clienteId), where('estado','==','activo'));
+    const prestSnap = await getDocs(qPrest);
+    if(prestSnap.empty) return alert("No hay préstamos activos");
+
+    const pRef = doc(db,'prestamos',prestSnap.docs[0].id);
+    const pData = prestSnap.docs[0].data();
+    const nuevoMonto = pData.montoPrincipal + monto;
+    const nuevoSaldo = pData.saldoActual + monto*(1 + tasa/100);
+    await updateDoc(pRef, { montoPrincipal: nuevoMonto, saldoActual: nuevoSaldo });
+    alert("Monto agregado correctamente");
+    e.target.reset();
+    cargarPrestamos();
+});
+
+// Cargar préstamos activos
+async function cargarPrestamos() {
+    const snapshot = await getDocs(collection(db,'prestamos'));
+    prestamosActivos = [];
+    const select = document.getElementById('prestamoSelect');
+    const contTarjetas = document.getElementById('tarjetasPrestamos');
+    contTarjetas.innerHTML = '';
+    select.innerHTML = '<option value="">--Seleccione un préstamo--</option>';
+
+    for(const docu of snapshot.docs){
+        const data = docu.data();
+        if(data.estado !== 'activo') continue; // Solo mostrar activos
+        const clienteDoc = await getDoc(doc(db,'clientes',data.clienteId));
+        const nombre = clienteDoc.exists() ? clienteDoc.data().nombre : 'Desconocido';
+        const cedula = clienteDoc.exists() ? clienteDoc.data().cedula : 'Desconocido';
+
+        const montoFormateado = new Intl.NumberFormat('es-CR', { style:'currency', currency:'CRC' }).format(data.montoPrincipal);
+        const saldoFormateado = new Intl.NumberFormat('es-CR', { style:'currency', currency:'CRC' }).format(data.saldoActual);
+
+        // Crear tarjeta
+        const tarjeta = document.createElement('div');
+        tarjeta.className = 'card';
+        tarjeta.innerHTML = `<h3>${nombre}</h3><p>Cédula: ${cedula}</p><p>Monto: ${montoFormateado}</p><p>Saldo: ${saldoFormateado}</p><p>Estado: ${data.estado}</p>`;
+        contTarjetas.appendChild(tarjeta);
+
+        // Agregar al array de activos
+        prestamosActivos.push({ id: docu.id, nombre, cedula, saldo: data.saldoActual });
+    }
+    actualizarSelect();
+}
+
+// Actualizar select con filtro por cédula
+function actualizarSelect(){
+    const search = document.getElementById('buscarCedula').value.trim();
+    const select = document.getElementById('prestamoSelect');
+    select.innerHTML = '<option value="">--Seleccione un préstamo--</option>';
+    prestamosActivos.forEach(p=>{
+        if(search === '' || p.cedula.includes(search)){
+            const saldoFormateado = new Intl.NumberFormat('es-CR', { style:'currency', currency:'CRC' }).format(p.saldo);
+            select.innerHTML += `<option value="${p.id}">${p.cedula} - ${saldoFormateado}</option>`;
+        }
+    });
+}
+
+document.getElementById('buscarCedula').addEventListener('input', actualizarSelect);
+</script>
+
+</body>
+</html>
